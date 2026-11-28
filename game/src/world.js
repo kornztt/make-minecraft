@@ -77,6 +77,25 @@ export class World {
     return r < 3.4 ? 1 : 0;
   }
 
+  /**
+   * One-block terraces under the frost face, so its ground undulates instead of tiling flat. Blobs come
+   * from three offset sine fields; the walking line stays clear where crystals hang and spikes drop.
+   */
+  frostBump(x, z) {
+    const dx = x + 0.5;
+    const dz = z + 0.5;
+    if (!this.inside(x, z, 1.5)) return 0;
+    const n =
+      Math.sin(dx * 0.55 + 1.1) * 0.9 +
+      Math.sin(dz * 0.48 - 0.6) * 0.9 +
+      Math.sin((dx - dz) * 0.31 + 2.4) * 0.7;
+    if (n <= 0.95) return 0;
+    for (const [px, pz] of [[5.5, 6.5], [-8.5, -3.5], [2.5, -11.5], [6, 9], [-4, -6], [11, 1], [0.5, 8.5]]) {
+      if (Math.hypot(dx - px, dz - pz) < 2.2) return 0;
+    }
+    return 1;
+  }
+
   /** The y a player's feet rest on above the lower island at this column. */
   surfaceAt(x, z) {
     return WORLD.lowerTop + this.rise(x, z);
@@ -108,6 +127,9 @@ export class World {
         this.set(x, up + 2, z, rnd() < 0.09 ? GLEAM : 3);
         this.set(x, up + 3, z, FROST);
         this.set(x, up + 4, z, 9);
+
+        // A terrace hanging one block lower: the frost face reads as rolling ground, not a flat sheet.
+        if (this.frostBump(x, z)) this.set(x, up - 1, z, rnd() < 0.12 ? GLEAM : FROST);
       }
     }
 
@@ -135,6 +157,22 @@ export class World {
     for (const [sx, sz] of spikes) {
       for (let k = 1; k <= 3; k++) this.set(sx, up - k, sz, FROST);
       this.set(sx, up - 4, sz, GLEAM);
+    }
+
+    // A three-bay brick arcade on the frost face: pillars to walk between, a lintel over the head.
+    const arcadeZ = 11;
+    for (const px of [-5, -3, -1]) {
+      for (let k = 1; k <= 3; k++) this.set(px, up - k, arcadeZ, BRICK);
+    }
+    for (let x = -5; x <= -1; x++) this.set(x, up - 4, arcadeZ, BRICK);
+
+    // Gleam outcrops growing out of the frost: clusters to catch the eye across the ceiling.
+    const outcrops = [[9, -2], [-11, 8], [3, 13]];
+    for (const [ox, oz] of outcrops) {
+      for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (this.isSolid(ox + dx, up, oz + dz)) this.set(ox + dx, up - 1, oz + dz, GLEAM);
+      }
+      this.set(ox, up - 2, oz, GLEAM);
     }
 
     // Six crystals: three floating over the lower face, three hanging under the upper one.
