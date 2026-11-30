@@ -6,329 +6,287 @@
 <title>Skyflip Isles</title>
 <style>
   :root {
-    --ink: #eaf6ff;
-    --dim: #9fb6cf;
-    --gold: #ffd479;
-    --cyan: #55f0dc;
-    --bad: #ff6b6b;
-    --panel: rgba(8, 13, 26, 0.82);
+    --ink: #dff1ff;
+    --dim: #8aa7c4;
+    --accent: #7de3d4;
+    --hot: #ffb04a;
+    --bad: #ff6b7a;
+    --plate: rgba(9, 18, 33, 0.78);
+    --edge: rgba(125, 227, 212, 0.28);
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #070b16; }
-  body {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    color: var(--ink);
-    -webkit-user-select: none;
-    user-select: none;
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: #08101f; color: var(--ink);
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    -webkit-font-smoothing: antialiased;
   }
-  #scene { position: fixed; inset: 0; display: block; width: 100%; height: 100%; }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
   #ui { position: fixed; inset: 0; pointer-events: none; }
-  .hidden { display: none !important; }
 
-  .screen {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: radial-gradient(ellipse at 50% 40%, rgba(9, 16, 32, 0.45) 0%, rgba(4, 7, 14, 0.9) 78%);
-    pointer-events: auto;
-    text-align: center;
-  }
-  .panel { max-width: 760px; padding: 34px 44px; }
-  h1 {
-    margin: 0 0 14px;
-    font-size: clamp(44px, 9vw, 92px);
-    line-height: 0.9;
-    letter-spacing: 0.06em;
-    background: linear-gradient(180deg, #ffffff 0%, #9df4ff 52%, #4c9cff 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    text-shadow: 0 0 40px rgba(90, 220, 255, 0.25);
-  }
-  h2 { margin: 0 0 12px; font-size: clamp(28px, 4.4vw, 52px); letter-spacing: 0.08em; }
-  h2.bad { color: var(--bad); }
-  h2.good { color: var(--cyan); }
-  .tag { margin: 0 0 26px; color: var(--dim); font-size: 16px; line-height: 1.6; }
-  .goal { margin: 22px 0 0; color: var(--gold); font-size: 15px; }
-  .goal b { color: #fff3cf; }
+  /* ---------- HUD ---------- */
+  #hud { position: absolute; inset: 0; display: none; }
+  #hud.on { display: block; }
 
-  button {
-    pointer-events: auto;
-    font: inherit;
-    font-size: 17px;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: #04212a;
-    background: linear-gradient(180deg, #b9fff2, #35e2c8);
-    border: 0;
-    border-radius: 6px;
-    padding: 14px 30px;
-    cursor: pointer;
-    box-shadow: 0 6px 0 #177f72, 0 0 34px rgba(60, 240, 210, 0.35);
-    transition: transform 0.08s ease, box-shadow 0.08s ease;
+  .plate {
+    position: absolute; padding: 10px 12px; border-radius: 10px;
+    background: var(--plate); border: 1px solid var(--edge);
+    backdrop-filter: blur(3px); min-width: 150px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   }
-  button:hover { transform: translateY(-1px); box-shadow: 0 7px 0 #177f72, 0 0 46px rgba(60, 240, 210, 0.5); }
-  button:active { transform: translateY(4px); box-shadow: 0 2px 0 #177f72; }
+  .top-left { top: 14px; left: 14px; }
+  .top-right { top: 14px; right: 14px; text-align: right; }
 
-  .keys {
-    list-style: none;
-    margin: 26px auto 0;
-    padding: 0;
-    display: grid;
-    gap: 7px;
-    color: var(--dim);
-    font-size: 14px;
-    max-width: 560px;
-  }
-  .keys b { color: var(--ink); font-weight: 600; }
+  .row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .label { font-size: 10px; letter-spacing: 0.16em; color: var(--dim); }
+  .row b { font-size: 14px; letter-spacing: 0.06em; }
+  .row.sub { margin-top: 6px; }
+  .row.sub b { font-size: 11px; color: var(--accent); }
 
-  .hud-top {
-    position: absolute;
-    top: 14px;
-    left: 26px;
-    right: 26px;
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 14px;
-    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+  .pips { display: flex; gap: 4px; margin: 7px 0 2px; justify-content: flex-start; }
+  .pip {
+    width: 14px; height: 14px; border-radius: 3px; display: block;
+    border: 1px solid rgba(125, 227, 212, 0.4);
+    background: rgba(125, 227, 212, 0.06);
+    transition: background 160ms, box-shadow 160ms;
   }
-  /* Each HUD group sits on its own dark plate: the isles are full of bright frost and gleam blocks,
-     and dim text on top of them loses its first glyphs. The plate keeps the read-out legible anywhere. */
-  .stat {
-    min-width: 168px;
-    text-align: left;
-    padding: 7px 12px 10px;
-    background: rgba(5, 9, 20, 0.55);
-    border: 1px solid rgba(120, 170, 220, 0.16);
-    border-radius: 9px;
-  }
-  .flipbox {
-    padding: 5px 16px 8px;
-    background: rgba(5, 9, 20, 0.42);
-    border: 1px solid rgba(120, 170, 220, 0.12);
-    border-radius: 9px;
-  }
-  .stat.right { text-align: right; }
-  .label {
-    display: block;
-    font-size: 11px;
-    letter-spacing: 0.24em;
-    color: var(--dim);
-    margin-bottom: 5px;
-  }
-  #crystal-count { font-size: 26px; color: var(--cyan); letter-spacing: 0.05em; }
-  #crystal-pips { display: flex; gap: 5px; margin-top: 7px; }
-  #crystal-pips i {
-    width: 12px; height: 12px;
-    transform: rotate(45deg);
-    border: 1px solid rgba(120, 235, 255, 0.55);
-    background: transparent;
-    display: block;
-  }
-  #crystal-pips i.on { background: var(--cyan); box-shadow: 0 0 12px rgba(85, 240, 220, 0.9); border-color: #ccfff7; }
-  #bridge-count {
-    display: block;
-    margin-top: 7px;
-    font-size: 10px;
-    letter-spacing: 0.18em;
-    color: var(--gold);
+  .pip.lit {
+    background: var(--accent);
+    box-shadow: 0 0 10px rgba(125, 227, 212, 0.8);
   }
 
-  .flipbox { text-align: center; min-width: 220px; }
-  #flip-state { font-size: 15px; letter-spacing: 0.2em; color: var(--gold); }
-  .bar {
-    margin: 7px auto 5px;
-    width: 200px;
-    height: 7px;
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.14);
-    overflow: hidden;
+  #lives { display: inline-flex; gap: 4px; }
+  .life {
+    width: 12px; height: 12px; border-radius: 50%; display: block;
+    background: var(--bad); box-shadow: 0 0 8px rgba(255, 107, 122, 0.6);
   }
-  .bar i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #6ce9ff, #a8fff0); }
-  .bar i.hot { background: linear-gradient(90deg, #ff9a5a, #ff5a5a); }
-  #flip-time { font-size: 13px; color: var(--dim); letter-spacing: 0.14em; }
+  .life.spent { background: rgba(255, 255, 255, 0.14); box-shadow: none; }
+  #lives.low .life:not(.spent) { animation: throb 0.9s infinite; }
+  @keyframes throb { 50% { opacity: 0.35; } }
 
-  #lives { display: flex; gap: 8px; justify-content: flex-end; }
-  #lives i {
-    display: block; width: 16px; height: 16px;
-    background: #ff7a7a;
-    transform: rotate(45deg);
-    box-shadow: 0 0 12px rgba(255, 110, 110, 0.6);
-    border-radius: 2px;
+  #flip-state { color: var(--accent); }
+  #flip-state.up { color: var(--hot); }
+  .meter {
+    height: 6px; margin: 6px 0 4px; border-radius: 3px; overflow: hidden;
+    background: rgba(255, 255, 255, 0.1);
   }
-  #lives i.lost { background: rgba(255, 255, 255, 0.12); box-shadow: none; }
+  #flip-bar {
+    display: block; height: 100%; width: 100%;
+    background: linear-gradient(90deg, var(--accent), #4ea8ff);
+  }
 
   #warn {
-    position: absolute;
-    top: 108px;
-    left: 0; right: 0;
-    text-align: center;
-    font-size: 22px;
-    letter-spacing: 0.3em;
-    color: #ffd0c0;
-    text-shadow: 0 0 22px rgba(255, 90, 60, 0.9);
-    animation: pulse 0.7s ease-in-out infinite alternate;
+    position: absolute; top: 92px; left: 50%; transform: translateX(-50%);
+    padding: 6px 16px; border-radius: 20px; opacity: 0;
+    font-size: 12px; letter-spacing: 0.22em;
+    color: #1a1206; background: var(--hot);
+    box-shadow: 0 0 24px rgba(255, 176, 74, 0.55);
+    transition: opacity 180ms;
   }
-  #warn b { color: #fff; }
-  @keyframes pulse { from { opacity: 0.55; } to { opacity: 1; } }
+  #warn.on { opacity: 1; animation: warnPulse 0.7s infinite; }
+  @keyframes warnPulse { 50% { opacity: 0.55; } }
 
   #crosshair {
-    position: absolute;
-    left: 50%; top: 50%;
-    width: 18px; height: 18px;
+    position: absolute; left: 50%; top: 50%; width: 18px; height: 18px;
     margin: -9px 0 0 -9px;
-    opacity: 0.85;
   }
   #crosshair::before, #crosshair::after {
-    content: "";
-    position: absolute;
-    background: rgba(235, 255, 255, 0.9);
-    box-shadow: 0 0 6px rgba(0, 0, 0, 0.9);
+    content: ""; position: absolute; background: rgba(223, 241, 255, 0.85);
+    box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
   }
   #crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
   #crosshair::after { top: 8px; left: 0; height: 2px; width: 18px; }
 
   #hotbar {
-    position: absolute;
-    bottom: 22px;
-    left: 50%;
-    transform: translateX(-50%);
-    display: flex;
-    gap: 7px;
-    padding: 8px;
-    background: rgba(6, 10, 20, 0.55);
-    border: 1px solid rgba(140, 200, 255, 0.18);
-    border-radius: 10px;
-    backdrop-filter: blur(3px);
+    position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 4px; padding: 5px; border-radius: 10px;
+    background: var(--plate); border: 1px solid var(--edge);
   }
   .slot {
-    width: 54px;
-    height: 58px;
-    border: 2px solid rgba(255, 255, 255, 0.14);
-    border-radius: 7px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-end;
-    padding-bottom: 3px;
-    position: relative;
-    background: rgba(255, 255, 255, 0.03);
+    width: 40px; height: 46px; border-radius: 7px; position: relative;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    display: flex; align-items: center; justify-content: center;
+    transition: border-color 120ms, background 120ms, transform 120ms;
+  }
+  .slot.active {
+    border-color: var(--accent); background: rgba(125, 227, 212, 0.16);
+    transform: translateY(-3px);
+  }
+  .slot .num {
+    position: absolute; top: 2px; left: 4px; font-size: 9px; color: var(--dim);
   }
   .slot .chip {
-    width: 30px; height: 30px;
-    border-radius: 4px;
-    margin-bottom: 3px;
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+    width: 22px; height: 22px; border-radius: 4px; margin-top: 4px;
+    font-size: 11px; line-height: 22px; text-align: center; font-weight: 700;
+    color: rgba(10, 18, 30, 0.75); border: 1px solid rgba(0, 0, 0, 0.3);
   }
-  .slot .num { font-size: 10px; color: var(--dim); letter-spacing: 0.1em; }
-  .slot.on {
-    border-color: var(--cyan);
-    box-shadow: 0 0 18px rgba(85, 240, 220, 0.45);
-    background: rgba(85, 240, 220, 0.12);
-  }
-  .slot.on .num { color: #fff; }
 
   #toast {
-    position: absolute;
-    bottom: 138px;
-    left: 50%;
-    transform: translateX(-50%);
-    font-size: 14px;
-    letter-spacing: 0.16em;
-    color: #d8f4ff;
-    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
-    opacity: 0;
-    transition: opacity 0.25s ease;
+    position: absolute; bottom: 92px; left: 50%; transform: translateX(-50%);
+    padding: 8px 18px; border-radius: 8px; opacity: 0;
+    background: rgba(9, 18, 33, 0.9); border: 1px solid var(--edge);
+    font-size: 12px; letter-spacing: 0.14em; white-space: nowrap;
+    transition: opacity 180ms;
   }
-  #toast.show { opacity: 1; }
+  #toast.on { opacity: 1; }
 
   #flash {
-    position: absolute;
-    inset: 0;
-    background: #d6feff;
-    opacity: 0;
+    position: absolute; inset: 0; background: #eafcff; opacity: 0;
     pointer-events: none;
-    mix-blend-mode: screen;
   }
-  .credit { margin-top: 18px; font-size: 11px; letter-spacing: 0.22em; color: rgba(160, 190, 220, 0.6); }
+  #flash.on { animation: flashOut 0.45s ease-out; }
+  @keyframes flashOut { 0% { opacity: 0.55; } 100% { opacity: 0; } }
+
+  /* ---------- Screens ---------- */
+  .screen {
+    position: absolute; inset: 0; display: none;
+    align-items: center; justify-content: center; padding: 24px;
+    background: radial-gradient(ellipse at 50% 40%, rgba(8, 16, 31, 0.35), rgba(8, 16, 31, 0.9));
+    overflow-y: auto;
+  }
+  .screen.on { display: flex; }
+
+  #screen-title { align-items: center; justify-content: flex-end; padding-right: 4vw; }
+  #screen-title .card { width: min(520px, 100%); }
+
+  .card {
+    width: min(560px, 100%); padding: 28px 30px; border-radius: 14px;
+    background: rgba(9, 18, 33, 0.9); border: 1px solid var(--edge);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  }
+  .card h1 {
+    margin: 0 0 6px; font-size: clamp(26px, 6vw, 44px); letter-spacing: 0.14em;
+    color: var(--accent); text-shadow: 0 0 26px rgba(125, 227, 212, 0.4);
+  }
+  .card h2 {
+    margin: 0 0 10px; font-size: clamp(22px, 5vw, 32px); letter-spacing: 0.12em;
+  }
+  .tag { margin: 0 0 18px; color: var(--dim); font-size: 13px; line-height: 1.6; }
+  .goal {
+    margin: 0 0 18px; padding: 10px 12px; border-radius: 8px;
+    border-left: 3px solid var(--accent); background: rgba(125, 227, 212, 0.08);
+    font-size: 12px; line-height: 1.6; color: #bfe6f5;
+  }
+  .keys {
+    list-style: none; margin: 0 0 22px; padding: 0;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px;
+    font-size: 11px; color: var(--dim);
+  }
+  .keys li { display: flex; gap: 8px; align-items: center; }
+  kbd {
+    display: inline-block; min-width: 22px; padding: 2px 6px; text-align: center;
+    border-radius: 4px; font-size: 10px; color: var(--ink);
+    background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.16);
+    font-family: inherit;
+  }
+  button {
+    pointer-events: auto; cursor: pointer; font-family: inherit;
+    padding: 12px 22px; border-radius: 8px; font-size: 13px;
+    letter-spacing: 0.16em; color: #06131c; background: var(--accent);
+    border: 0; transition: transform 120ms, box-shadow 120ms;
+    box-shadow: 0 6px 18px rgba(125, 227, 212, 0.35);
+  }
+  button:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(125, 227, 212, 0.5); }
+  button:active { transform: translateY(0); }
+  .why {
+    margin: 0 0 20px; padding-left: 12px; border-left: 3px solid var(--bad);
+    color: #ffc2c8; font-size: 12px; line-height: 1.6;
+  }
+  #screen-won .card { border-color: rgba(255, 176, 74, 0.45); }
+  #screen-won h2 { color: var(--hot); text-shadow: 0 0 24px rgba(255, 176, 74, 0.4); }
+  #screen-dead h2 { color: var(--bad); }
+
+  @media (max-width: 560px) {
+    .plate { min-width: 0; padding: 8px 9px; }
+    .top-left { left: 8px; top: 8px; }
+    .top-right { right: 8px; top: 8px; }
+    .row b { font-size: 12px; }
+    .slot { width: 34px; height: 40px; }
+    .slot .chip { width: 18px; height: 18px; line-height: 18px; font-size: 10px; }
+    #hotbar { gap: 3px; bottom: 12px; }
+    #screen-title { justify-content: center; padding: 24px; }
+    .card { padding: 20px 18px; }
+    .keys { grid-template-columns: 1fr; }
+    #toast { font-size: 10px; bottom: 76px; }
+  }
 </style>
 </head>
 <body>
 <canvas id="scene"></canvas>
 
 <div id="ui">
-  <div id="screen-title" class="screen">
-    <div class="panel">
-      <h1>SKYFLIP<br>ISLES</h1>
-      <p class="tag">Two islands, one sky, and a broken bridge of sky-stone hung between them.<br>Every 45 seconds the sky pulls the other way.</p>
-      <button id="btn-start">Click to begin</button>
-      <ul class="keys">
-        <li><b>WASD</b> move &middot; <b>Mouse</b> or <b>arrows</b> look &middot; <b>Space</b> hop</li>
-        <li><b>Left click</b> mine &middot; <b>Right click</b> place</li>
-        <li><b>1&ndash;8</b> or <b>wheel</b> pick a block &middot; <b>Esc</b> pause</li>
-      </ul>
-      <p class="goal">Each <b>sky-crystal</b> &mdash; three on each face &mdash; restores one <b>bridge span</b>. Light all six.</p>
-      <p class="credit">A FLOATING ISLAND SANDBOX</p>
+  <div id="hud">
+    <div class="plate top-left">
+      <div class="row"><span class="label">CRYSTALS</span><b id="crystal-count">0 / 6</b></div>
+      <div id="crystal-pips" class="pips"></div>
+      <div class="row sub"><span class="label">BRIDGE</span><b id="bridge-count">SKY-BRIDGE 0 / 6</b></div>
     </div>
-  </div>
 
-  <div id="screen-pause" class="screen hidden">
-    <div class="panel">
-      <h2>PAUSED</h2>
-      <p class="tag">The isles hold still while you catch your breath.</p>
-      <ul class="keys">
-        <li><b>WASD</b> move &middot; <b>Mouse</b> or <b>arrows</b> look &middot; <b>Space</b> hop</li>
-        <li><b>Left click</b> mine &middot; <b>Right click</b> place &middot; <b>1&ndash;8</b> pick a block</li>
-        <li>The timer stops every 45 seconds and pulls you to the other face.</li>
-      </ul>
-      <button id="btn-resume">Resume</button>
+    <div class="plate top-right">
+      <div class="row"><span class="label">LIVES</span><b id="lives"></b></div>
+      <div class="row"><span class="label">GRAVITY</span><b id="flip-state">DOWN</b></div>
+      <div class="meter"><span id="flip-bar"></span></div>
+      <div class="row sub"><span class="label">FLIP</span><b id="flip-time">45s</b></div>
     </div>
-  </div>
 
-  <div id="screen-dead" class="screen hidden">
-    <div class="panel">
-      <h2 class="bad">YOU RAN OUT OF ISLAND</h2>
-      <p class="tag" id="dead-why">The sky took your last life.</p>
-      <button id="btn-retry">Try again</button>
-    </div>
-  </div>
-
-  <div id="screen-won" class="screen hidden">
-    <div class="panel">
-      <h2 class="good">THE SKY-BRIDGE STANDS</h2>
-      <p class="tag" id="won-why">You climbed both faces of the isles and lit every span.</p>
-      <button id="btn-again">Flip again</button>
-    </div>
-  </div>
-
-  <div id="hud" class="hidden">
-    <div class="hud-top">
-      <div class="stat">
-        <span class="label">CRYSTALS</span>
-        <span id="crystal-count">0 / 6</span>
-        <div id="crystal-pips"></div>
-        <span id="bridge-count">SKY-BRIDGE 0 / 6</span>
-      </div>
-      <div class="flipbox">
-        <span class="label">GRAVITY</span>
-        <span id="flip-state">DOWN</span>
-        <div class="bar"><i id="flip-bar"></i></div>
-        <span id="flip-time">45s</span>
-      </div>
-      <div class="stat right">
-        <span class="label">LIVES</span>
-        <div id="lives"></div>
-      </div>
-    </div>
-    <div id="warn" class="hidden">GRAVITY FLIP IN <b>5</b></div>
+    <div id="warn">GRAVITY FLIP IMMINENT</div>
     <div id="crosshair"></div>
     <div id="hotbar"></div>
     <div id="toast"></div>
+    <div id="flash"></div>
   </div>
-  <div id="flash"></div>
+
+  <section id="screen-title" class="screen">
+    <div class="card">
+      <h1>SKYFLIP ISLES</h1>
+      <p class="tag">Two islands, one sky, and a broken sky-stone bridge strung between them. Gravity flips every 45 seconds. Mine, build, and keep your feet on whichever face is down.</p>
+      <p class="goal">Six sky-crystals, three over the low isle and three under the high one. Each crystal restores one bridge span. Light all six.</p>
+      <ul class="keys">
+        <li><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move</li>
+        <li><kbd>Mouse</kbd> / arrows look</li>
+        <li><kbd>Space</kbd> hop</li>
+        <li><kbd>Shift</kbd> sprint</li>
+        <li><kbd>LMB</kbd> hold to mine</li>
+        <li><kbd>RMB</kbd> place block</li>
+        <li><kbd>1</kbd>–<kbd>8</kbd> / wheel hotbar</li>
+        <li><kbd>Esc</kbd> pause</li>
+      </ul>
+      <button id="btn-start">DROP IN</button>
+    </div>
+  </section>
+
+  <section id="screen-pause" class="screen">
+    <div class="card">
+      <h2>PAUSED</h2>
+      <p class="tag">The isles hold still. Your bridge spans stay lit.</p>
+      <ul class="keys">
+        <li><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move</li>
+        <li><kbd>Space</kbd> hop</li>
+        <li><kbd>LMB</kbd> mine</li>
+        <li><kbd>RMB</kbd> place</li>
+        <li><kbd>Esc</kbd> resume</li>
+      </ul>
+      <button id="btn-resume">RESUME</button>
+    </div>
+  </section>
+
+  <section id="screen-dead" class="screen">
+    <div class="card">
+      <h2>LOST TO THE SKY</h2>
+      <p id="dead-why" class="why">You ran out of lives.</p>
+      <button id="btn-retry">TRY AGAIN</button>
+    </div>
+  </section>
+
+  <section id="screen-won" class="screen">
+    <div class="card">
+      <h2>THE SKY-BRIDGE STANDS</h2>
+      <p id="won-why" class="why">All six spans are lit.</p>
+      <button id="btn-again">FLY AGAIN</button>
+    </div>
+  </section>
 </div>
 
 <script src="vendor/three.min.js"></script>

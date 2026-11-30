@@ -1,21 +1,8 @@
-// The voxel world: two mirrored island faces in one block grid, the merged mesh drawn from it, and the
-// ray that mining and placing aim with. Blocks are stored sparsely by integer cell.
+// Skyflip Isles — voxel world: two mirrored islands, a broken sky-bridge and
+// the merged-geometry mesher that turns the block map into one draw call.
 
-import { WORLD, TUNE, BRIDGE, mulberry32 } from './config.js';
+import { WORLD, BRIDGE, TUNE, mulberry32 } from './config.js';
 import { BLOCKS, buildAtlas } from './blocks.js';
-
-const THREE = window.THREE;
-
-// Corner order is fixed: 0(bottom-left) 1(top-left) 2(bottom-right) 3(top-right) of each face, with the
-// matched texture coordinates (0,0) (0,1) (1,0) (1,1), so side faces keep their grain upright.
-const FACES = [
-  { d: [1, 0, 0], c: [[1, 0, 0], [1, 1, 0], [1, 0, 1], [1, 1, 1]], shade: 0.92 },
-  { d: [-1, 0, 0], c: [[0, 0, 0], [0, 1, 0], [0, 0, 1], [0, 1, 1]], shade: 0.8 },
-  { d: [0, 1, 0], c: [[0, 1, 0], [0, 1, 1], [1, 1, 0], [1, 1, 1]], shade: 1.0 },
-  { d: [0, -1, 0], c: [[0, 0, 0], [0, 0, 1], [1, 0, 0], [1, 0, 1]], shade: 0.68 },
-  { d: [0, 0, 1], c: [[0, 0, 1], [0, 1, 1], [1, 0, 1], [1, 1, 1]], shade: 0.97 },
-  { d: [0, 0, -1], c: [[0, 0, 0], [0, 1, 0], [1, 0, 0], [1, 1, 0]], shade: 0.86 },
-];
 
 export const AIR = 0;
 export const MOSS = 4;
@@ -23,15 +10,24 @@ export const FROST = 5;
 export const AMBER = 6;
 export const GLEAM = 7;
 export const BRICK = 8;
-export const SKY = 10;   // sky-stone, the bridge's own block
+export const SKY = 10;
+
+const FACES = [
+  { n: [1, 0, 0], c: [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]], shade: 0.93, tile: 'side' },
+  { n: [-1, 0, 0], c: [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]], shade: 0.85, tile: 'side' },
+  { n: [0, 1, 0], c: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], shade: 1.0, tile: 'top' },
+  { n: [0, -1, 0], c: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], shade: 0.68, tile: 'bottom' },
+  { n: [0, 0, 1], c: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], shade: 0.97, tile: 'side' },
+  { n: [0, 0, -1], c: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]], shade: 0.8, tile: 'side' },
+];
+
+const UV_ORDER = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 export class World {
   constructor(scene) {
+    const THREE = window.THREE;
     this.scene = scene;
     this.blocks = new Map();
-    this.crystals = [];
-    this.bridge = { spans: [], anchors: [] };
-    this.spawn = { x: 0.5, y: WORLD.lowerTop + 1.2, z: 11.5, yaw: 0, pitch: -0.12 };
     this.atlas = buildAtlas(THREE);
     this.material = new THREE.MeshBasicMaterial({
       map: this.atlas.texture,
@@ -40,356 +36,428 @@ export class World {
       fog: true,
     });
     this.mesh = null;
+    this.crystals = [];
+    this.crystalSpots = [];
+    this.bridge = { from: null, to: null, spans: [[], [], [], [], [], []], anchors: [] };
+    this.spawn = { x: 0.5, y: WORLD.lowerTop + 1.2, z: 11.5, yaw: 0, pitch: -0.12 };
+    this.rng = mulberry32(WORLD.seed);
+    this.wob = 0;
   }
 
-  static key(x, y, z) {
-    return `${x}|${y}|${z}`;
+  key(x, y, z) {
+    return x + '|' + y + '|' + z;
   }
 
   get(x, y, z) {
-    const v = this.blocks.get(World.key(x, y, z));
+    const v = this.blocks.get(this.key(x, y, z));
     return v === undefined ? AIR : v;
   }
 
   set(x, y, z, id) {
-    const k = World.key(x, y, z);
+    const k = this.key(x, y, z);
     if (id === AIR) this.blocks.delete(k);
     else this.blocks.set(k, id);
   }
 
   isSolid(x, y, z) {
-    return this.get(x, y, z) !== AIR;
+    return this.get(Math.floor(x), Math.floor(y), Math.floor(z)) !== AIR;
   }
 
-  // ---------------------------------------------------------------- generation
-
-  /** The shoreline of the lower island: a wobbly disc, deterministic. */
   inside(x, z, inset = 0) {
-    const dx = x + 0.5;
-    const dz = z + 0.5;
-    const r = Math.hypot(dx, dz);
-    const a = Math.atan2(dz, dx);
-    const rim = WORLD.half - 1.5 - inset + 2.4 * Math.sin(a * 3 + 0.6) + 1.2 * Math.sin(a * 5 - 1.2) + 0.7 * Math.sin(a * 7 + 2.2);
-    return r <= rim;
+    const cx = x + 0.5;
+    const cz = z + 0.5;
+    const r = Math.hypot(cx, cz);
+    const a = Math.atan2(cz, cx);
+    const edge =
+      WORLD.half - 1.5 - inset +
+      Math.sin(a * 3 + this.wob) * 0.95 +
+      Math.sin(a * 5 - this.wob * 1.7) * 0.5 +
+      Math.sin(a * 7 + 1.3) * 0.3;
+    return r <= edge;
   }
 
-  /** How far the surface of the lower island rises at this column (0 or 1). */
   rise(x, z) {
-    const r = Math.hypot(x + 0.5, z + 0.5);
-    return r < 3.4 ? 1 : 0;
+    return Math.hypot(x + 0.5, z + 0.5) < 3.4 ? 1 : 0;
   }
 
-  /**
-   * One-block terraces under the frost face, so its ground undulates instead of tiling flat. Blobs come
-   * from three offset sine fields; the walking line stays clear where crystals hang and spikes drop.
-   */
-  frostBump(x, z) {
-    const dx = x + 0.5;
-    const dz = z + 0.5;
-    if (!this.inside(x, z, 1.5)) return 0;
-    const n =
-      Math.sin(dx * 0.55 + 1.1) * 0.9 +
-      Math.sin(dz * 0.48 - 0.6) * 0.9 +
-      Math.sin((dx - dz) * 0.31 + 2.4) * 0.7;
-    if (n <= 0.55) return 0;
-    for (const [px, pz] of [[5.5, 6.5], [-8.5, -3.5], [2.5, -11.5], [6, 9], [-4, -6], [11, 1], [0.5, 8.5]]) {
-      if (Math.hypot(dx - px, dz - pz) < 2.2) return 0;
-    }
-    return n > 1.85 ? 2 : 1;
-  }
-
-  /** The y a player's feet rest on above the lower island at this column. */
   surfaceAt(x, z) {
     return WORLD.lowerTop + this.rise(x, z);
   }
 
+  frostBump(x, z) {
+    const cx = x + 0.5;
+    const cz = z + 0.5;
+    for (const c of this.crystalSpots) {
+      if (c.upper && Math.hypot(cx - c.x, cz - c.z) < 3.2) return 0;
+    }
+    const f = Math.sin(cx * 0.55 + 1.3) * Math.cos(cz * 0.47 - 0.6);
+    if (f > 0.55) return 2;
+    if (f > 0.05) return 1;
+    return 0;
+  }
+
+  groundKind(r) {
+    if (r > 5.5 && Math.sin(r * 1.35 + this.wob) > 0.25) return MOSS;
+    return 1;
+  }
+
   generate() {
     this.blocks.clear();
-    this.crystals = [];
-    const rnd = mulberry32(WORLD.seed);
-    const H = WORLD.half;
-    const low = WORLD.lowerTop;
-    const up = WORLD.upperBottom;
+    this.rng = mulberry32(WORLD.seed + 7);
+    this.wob = this.rng() * Math.PI * 2;
 
-    for (let x = -H; x <= H; x++) {
-      for (let z = -H; z <= H; z++) {
-        if (!this.inside(x, z)) continue;
-        const top = low - 1 + this.rise(x, z);
-        const r = Math.hypot(x + 0.5, z + 0.5);
-        // Four layers of the lower island, grass to voidstone.
-        this.set(x, top, z, r > 10.5 ? MOSS : 1);
-        this.set(x, top - 1, z, 2);
-        this.set(x, top - 2, z, rnd() < 0.05 ? GLEAM : 2);
-        this.set(x, top - 3, z, 3);
-        this.set(x, top - 4, z, 9);
+    const lower = [
+      [2.5, 8.4],
+      [4.05, 9.1],
+      [5.5, 8.6],
+    ].map(([a, r]) => {
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      return {
+        x,
+        z,
+        y: this.surfaceAt(Math.floor(x), Math.floor(z)) + 1.15,
+        upper: false,
+      };
+    });
 
-        // The mirrored upper island, upside down, its underside a walkable frost ceiling.
-        this.set(x, up, z, rnd() < 0.07 ? GLEAM : FROST);
-        this.set(x, up + 1, z, 3);
-        this.set(x, up + 2, z, rnd() < 0.09 ? GLEAM : 3);
-        this.set(x, up + 3, z, FROST);
-        this.set(x, up + 4, z, 9);
+    const upper = [
+      [0.9, 9.0],
+      [2.9, 8.2],
+      [4.6, 9.4],
+    ].map(([a, r]) => {
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      return { x, z, y: WORLD.upperBottom - 0.95, upper: true };
+    });
 
-        // Hanging terraces: the frost face reads as rolling ground, not a flat sheet.
+    this.crystalSpots = lower.concat(upper);
+
+    const lo = -WORLD.half;
+    const hi = WORLD.half;
+
+    for (let x = lo; x < hi; x++) {
+      for (let z = lo; z < hi; z++) {
+        if (!this.inside(x, z, 0)) continue;
+        const cx = x + 0.5;
+        const cz = z + 0.5;
+        const r = Math.hypot(cx, cz);
+        const t = this.surfaceAt(x, z);
+        this.set(x, t, z, this.groundKind(r));
+        this.set(x, t - 1, z, this.rng() < 0.05 ? GLEAM : 2);
+        this.set(x, t - 2, z, this.rng() < 0.04 ? GLEAM : 3);
+        this.set(x, t - 3, z, 9);
+      }
+    }
+
+    for (let x = lo; x < hi; x++) {
+      for (let z = lo; z < hi; z++) {
+        if (!this.inside(x, z, 0)) continue;
+        const b = WORLD.upperBottom;
+        this.set(x, b, z, this.rng() < 0.09 ? GLEAM : FROST);
+        this.set(x, b + 1, z, 3);
+        this.set(x, b + 2, z, this.rng() < 0.06 ? GLEAM : FROST);
+        this.set(x, b + 3, z, 9);
+      }
+    }
+
+    // Frost terraces hanging under the upper island, kept clear of the crystals.
+    for (let x = lo; x < hi; x++) {
+      for (let z = lo; z < hi; z++) {
+        if (!this.inside(x, z, 2)) continue;
         const bump = this.frostBump(x, z);
-        if (bump > 0) this.set(x, up - 1, z, rnd() < 0.12 ? GLEAM : FROST);
-        if (bump > 1) this.set(x, up - 2, z, rnd() < 0.12 ? GLEAM : FROST);
+        for (let i = 1; i <= bump; i++) this.set(x, WORLD.upperBottom - i, z, FROST);
       }
     }
 
-    // Crystal spires rising off the lower face, so its skyline is broken and worth aiming at.
-    const spires = [[10, 6], [-12, -2], [7, 12]];
-    for (const [sx, sz] of spires) {
-      const base = this.surfaceAt(sx, sz);
-      const tall = 3 + (sx > sz ? 1 : 0) + Math.abs(sz % 2);
-      for (let k = 0; k < tall; k++) this.set(sx, base + k, sz, k >= tall - 2 ? GLEAM : FROST);
-      if (this.isSolid(sx + 1, base - 1, sz)) this.set(sx + 1, base, sz, FROST);
-      if (this.isSolid(sx, base - 1, sz + 1)) this.set(sx, base, sz + 1, FROST);
-    }
-
-    // Two ruined pillars hanging off the frost face, one broken shorter than the other.
-    const ruins = [[-9, 9], [8, -9]];
-    for (const [rx, rz] of ruins) {
-      const height = rx < 0 ? 4 : 2;
-      for (let k = 1; k <= height; k++) this.set(rx, up - k, rz, k === height ? GLEAM : BRICK);
-      this.set(rx + 1, up - 1, rz, BRICK);
-      this.set(rx, up - 1, rz + 1, BRICK);
-      this.set(rx + 1, up - 2, rz, BRICK);
-    }
-
-    // Landmarks worth crossing the island for: amber pillars with a gleam crown.
-    const pillars = [[8, -6], [-7, 4], [3, 9]];
-    for (const [px, pz] of pillars) {
-      const base = this.surfaceAt(px, pz);
-      for (let k = 0; k < 4; k++) this.set(px, base + k, pz, AMBER);
-      this.set(px, base + 4, pz, GLEAM);
-      this.set(px + 1, base + 3, pz, AMBER);
-      this.set(px, base + 3, pz + 1, AMBER);
-    }
-
-    // A little ruin on the far side.
-    for (let x = -11; x <= -8; x++) {
-      for (let z = -9; z <= -7; z++) {
-        const base = this.surfaceAt(x, z);
-        this.set(x, base, z, BRICK);
-        if ((x === -11 || x === -8) && z !== -8) this.set(x, base + 1, z, BRICK);
-      }
-    }
-
-    // Frost spikes hanging from the upper island, so its underside reads as a place.
-    const spikes = [[6, 9], [-4, -6], [11, 1]];
-    for (const [sx, sz] of spikes) {
-      for (let k = 1; k <= 3; k++) this.set(sx, up - k, sz, FROST);
-      this.set(sx, up - 4, sz, GLEAM);
-    }
-
-    // A three-bay brick arcade on the frost face: pillars to walk between, a lintel over the head.
-    const arcadeZ = 11;
-    for (const px of [-5, -3, -1]) {
-      for (let k = 1; k <= 3; k++) this.set(px, up - k, arcadeZ, BRICK);
-    }
-    for (let x = -5; x <= -1; x++) this.set(x, up - 4, arcadeZ, BRICK);
-
-    // Gleam outcrops growing out of the frost: clusters to catch the eye across the ceiling.
-    const outcrops = [[9, -2], [-11, 8], [3, 13]];
-    for (const [ox, oz] of outcrops) {
-      for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        if (this.isSolid(ox + dx, up, oz + dz)) this.set(ox + dx, up - 1, oz + dz, GLEAM);
-      }
-      this.set(ox, up - 2, oz, GLEAM);
-    }
-
-    // Six crystals: three floating over the lower face, three hanging under the upper one.
-    const lowSpots = [[7.5, -4.5], [-6.5, 6.5], [0.5, 6.5]];
-    for (const [cx, cz] of lowSpots) {
-      this.crystals.push({ x: cx, y: this.surfaceAt(Math.floor(cx), Math.floor(cz)) + 1.15, z: cz, taken: false, face: 'lower' });
-    }
-    const upSpots = [[5.5, 6.5], [-8.5, -3.5], [2.5, -11.5]];
-    for (const [cx, cz] of upSpots) {
-      this.crystals.push({ x: cx, y: up - 0.95, z: cz, taken: false, face: 'upper' });
-    }
+    this.buildSpires();
+    this.buildHangingPillars();
+    this.buildAmberPillars();
+    this.buildRuin();
+    this.buildSpikes();
+    this.buildArcade();
+    this.buildOutcrops();
     this.buildBridge();
-    return this;
+
+    this.crystals = this.crystalSpots.map((c, i) => ({ ...c, index: i }));
   }
 
-  // ---------------------------------------------------------------- the sky-bridge
+  buildSpires() {
+    for (const a of [0.5, 2.0, 4.7]) {
+      const r = 12.3;
+      const x = Math.round(Math.cos(a) * r);
+      const z = Math.round(Math.sin(a) * r);
+      if (!this.inside(x, z, 1)) continue;
+      const base = this.surfaceAt(x, z) + 1;
+      const h = 3 + Math.floor(this.rng() * 3);
+      for (let i = 0; i < h; i++) this.set(x, base + i, z, i === h - 1 ? GLEAM : FROST);
+    }
+  }
 
-  /**
-   * Lay the broken bridge through the void: a three-wide deck climbing from the lower rim to the upper
-   * one. Every span keeps its lower stub, so the bridge always reads as one structure with six clean
-   * gaps; the gap cells wait in `bridge.spans` for a crystal to fill.
-   */
+  buildHangingPillars() {
+    for (const a of [1.15, 3.65]) {
+      const r = 10.6;
+      const x = Math.round(Math.cos(a) * r);
+      const z = Math.round(Math.sin(a) * r);
+      if (!this.inside(x, z, 1)) continue;
+      const len = 4 + Math.floor(this.rng() * 2);
+      for (let i = 1; i <= len; i++) {
+        if (i === 2) continue;
+        this.set(x, WORLD.upperBottom - i, z, BRICK);
+      }
+    }
+  }
+
+  buildAmberPillars() {
+    for (const a of [0.95, 3.35, 5.75]) {
+      const r = 6.4;
+      const x = Math.round(Math.cos(a) * r);
+      const z = Math.round(Math.sin(a) * r);
+      if (!this.inside(x, z, 1)) continue;
+      const base = this.surfaceAt(x, z) + 1;
+      const h = 2 + Math.floor(this.rng() * 2);
+      for (let i = 0; i < h; i++) this.set(x, base + i, z, AMBER);
+      this.set(x, base + h, z, GLEAM);
+    }
+  }
+
+  buildRuin() {
+    const ox = -9;
+    const oz = 3;
+    const base = this.surfaceAt(ox, oz) + 1;
+    for (let dx = 0; dx < 4; dx++) {
+      for (let dz = 0; dz < 3; dz++) {
+        const edge = dx === 0 || dx === 3 || dz === 0 || dz === 2;
+        if (!edge) continue;
+        if (this.rng() < 0.22) continue;
+        this.set(ox + dx, base, oz + dz, BRICK);
+        if (this.rng() < 0.35) this.set(ox + dx, base + 1, oz + dz, BRICK);
+      }
+    }
+  }
+
+  buildSpikes() {
+    for (let i = 0; i < 7; i++) {
+      const a = this.rng() * Math.PI * 2;
+      const r = 9 + this.rng() * 4;
+      const x = Math.round(Math.cos(a) * r);
+      const z = Math.round(Math.sin(a) * r);
+      if (!this.inside(x, z, 1)) continue;
+      const base = this.surfaceAt(x, z) + 1;
+      const h = 1 + Math.floor(this.rng() * 3);
+      for (let k = 0; k < h; k++) this.set(x, base + k, z, FROST);
+    }
+  }
+
+  buildArcade() {
+    const oz = 6;
+    for (let bay = 0; bay < 3; bay++) {
+      const x0 = -8 + bay * 4;
+      if (!this.inside(x0, oz, 2) || !this.inside(x0 + 3, oz, 2)) continue;
+      const base = this.surfaceAt(x0, oz) + 1;
+      for (let h = 0; h < 3; h++) {
+        this.set(x0, base + h, oz, BRICK);
+        this.set(x0 + 3, base + h, oz, BRICK);
+      }
+      for (let dx = 0; dx <= 3; dx++) this.set(x0 + dx, base + 3, oz, BRICK);
+    }
+  }
+
+  buildOutcrops() {
+    for (let i = 0; i < 8; i++) {
+      const a = this.rng() * Math.PI * 2;
+      const r = 4 + this.rng() * 8;
+      const x = Math.round(Math.cos(a) * r);
+      const z = Math.round(Math.sin(a) * r);
+      if (!this.inside(x, z, 1)) continue;
+      const y = this.surfaceAt(x, z) + 1;
+      this.set(x, y, z, GLEAM);
+      if (this.rng() > 0.55) this.set(x + 1, y, z, GLEAM);
+      if (this.rng() > 0.75) this.set(x, y + 1, z, GLEAM);
+    }
+  }
+
   buildBridge() {
-    const [ax, ay, az] = BRIDGE.from;
-    const [bx, by, bz] = BRIDGE.to;
-    this.bridge = { spans: [], anchors: [], from: BRIDGE.from, to: BRIDGE.to };
+    const THREE = window.THREE;
+    const A = new THREE.Vector3().fromArray(BRIDGE.from);
+    const B = new THREE.Vector3().fromArray(BRIDGE.to);
+    const delta = B.clone().sub(A);
+    const length = delta.length();
+    const flat = new THREE.Vector3(delta.x, 0, delta.z).normalize();
+    const perp = new THREE.Vector3(-flat.z, 0, flat.x);
 
-    const dx = bx - ax;
-    const dy = by - ay;
-    const dz = bz - az;
-    const len = Math.hypot(dx, dy, dz);
-    const hLen = Math.hypot(dx, dz);
-    // Across the deck, flat in the horizontal plane, so the walkway stays walkable all the way up.
-    const px = -dz / hLen;
-    const pz = dx / hLen;
-    const half = (BRIDGE.width - 1) / 2;
+    this.bridge = {
+      from: A.clone(),
+      to: B.clone(),
+      spans: Array.from({ length: BRIDGE.spans }, () => []),
+      anchors: [],
+    };
+
     const seen = new Set();
+    const steps = Math.ceil(length * 4);
+    const halfWidth = (BRIDGE.width - 1) / 2;
 
-    for (let step = 0; step <= 1.0001; step += 0.12 / len) {
-      const x = Math.round(ax + dx * step);
-      const y = Math.round(ay + dy * step);
-      const z = Math.round(az + dz * step);
-      const span = Math.min(BRIDGE.spans - 1, Math.floor(step * BRIDGE.spans));
-      const local = step * BRIDGE.spans - span;
-      // The last eighth at either rim widens into a landing, so the bridge looks founded.
-      const landing = step < 0.08 || step > 0.92;
-      for (let o = -half - (landing ? 1 : 0); o <= half + (landing ? 1 : 0); o++) {
-        const cx = Math.round(x + px * o);
-        const cz = Math.round(z + pz * o);
-        // One block of parapet on each outer edge, so the deck reads as a walkway, not a beam.
-        const rail = !landing && Math.abs(o) === half;
-        for (const cy of rail ? [y, y + 1] : [y]) {
-          const key = World.key(cx, cy, cz);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          if (local > BRIDGE.stub) (this.bridge.spans[span] ||= []).push({ x: cx, y: cy, z: cz });
-          else this.set(cx, cy, cz, SKY);
-        }
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const p = A.clone().addScaledVector(delta, u);
+      const span = Math.min(BRIDGE.spans - 1, Math.floor(u * BRIDGE.spans));
+      const local = u * BRIDGE.spans - span;
+      const landing = u < 0.09 || u > 0.91;
+      const deck = landing ? halfWidth + 1 : halfWidth;
+
+      for (let w = -deck - 1; w <= deck + 1; w++) {
+        const cw = Math.abs(w);
+        let dy = null;
+        if (cw <= deck) dy = 0;
+        else if (cw === deck + 1) dy = 1;
+        if (dy === null) continue;
+
+        const cx = Math.round(p.x + perp.x * w);
+        const cy = Math.floor(p.y) + dy;
+        const cz = Math.round(p.z + perp.z * w);
+        const k = cx + '|' + cy + '|' + cz;
+        if (seen.has(k)) continue;
+        seen.add(k);
+
+        if (local <= BRIDGE.stub) this.set(cx, cy, cz, SKY);
+        else this.bridge.spans[span].push({ x: cx, y: cy, z: cz });
       }
     }
 
-    // Anchor stones: a gleam-lit bollard at either side of each landing, so the ends read as founded.
-    for (const [ex, ey, ez] of [[ax, ay, az], [bx, by, bz]]) {
-      const cy = Math.round(ey) + (ey < 12 ? 1 : -1);
-      for (const side of [-1, 1]) {
-        this.set(Math.round(ex + px * (half + 1) * side), cy, Math.round(ez + pz * (half + 1) * side), GLEAM);
-      }
+    for (const [pt, side] of [[A, 1], [B, -1]]) {
+      const x = Math.round(pt.x) + side;
+      const z = Math.round(pt.z) - side;
+      const y = Math.floor(pt.y) + 1;
+      this.set(x, y, z, GLEAM);
+      this.bridge.anchors.push({ x, y, z });
     }
   }
 
-  /** Fill one span's gap. Returns the world point at its middle for the restore flash. */
-  restoreSpan(index) {
-    const span = this.bridge.spans[index];
-    if (!span || !span.length) return null;
-    for (const cell of span) this.set(cell.x, cell.y, cell.z, SKY);
-    const mid = span[(span.length / 2) | 0];
-    return { x: mid.x + 0.5, y: mid.y + 0.5, z: mid.z + 0.5 };
-  }
-
-  /** The point the win camera frames: the middle of the bridge. */
-  bridgeFocus() {
+  restoreSpan(i) {
+    const cells = this.bridge.spans[i];
+    if (!cells || cells.length === 0) return null;
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    for (const c of cells) {
+      this.set(c.x, c.y, c.z, SKY);
+      sx += c.x;
+      sy += c.y;
+      sz += c.z;
+    }
     return {
-      x: (BRIDGE.from[0] + BRIDGE.to[0]) / 2,
-      y: (BRIDGE.from[1] + BRIDGE.to[1]) / 2,
-      z: (BRIDGE.from[2] + BRIDGE.to[2]) / 2,
+      x: sx / cells.length + 0.5,
+      y: sy / cells.length + 0.5,
+      z: sz / cells.length + 0.5,
     };
   }
 
-  // ---------------------------------------------------------------- rendering
+  bridgeFocus() {
+    const f = this.bridge.from;
+    const t = this.bridge.to;
+    if (!f || !t) return { x: 0, y: 12, z: 0 };
+    return { x: (f.x + t.x) / 2, y: (f.y + t.y) / 2, z: (f.z + t.z) / 2 };
+  }
 
-  /** Rebuild the one merged mesh: only faces whose neighbour is empty are emitted. */
   rebuild() {
+    const THREE = window.THREE;
     const positions = [];
     const uvs = [];
     const colors = [];
     const indices = [];
-    const uvRect = this.atlas.uv;
 
-    for (const [key, id] of this.blocks) {
-      const def = BLOCKS[id];
-      if (!def) continue;
-      const parts = key.split('|');
-      const x = +parts[0];
-      const y = +parts[1];
-      const z = +parts[2];
+    this.blocks.forEach((id, k) => {
+      const block = BLOCKS[id];
+      if (!block || !block.top) return;
+      const p1 = k.indexOf('|');
+      const p2 = k.indexOf('|', p1 + 1);
+      const x = +k.slice(0, p1);
+      const y = +k.slice(p1 + 1, p2);
+      const z = +k.slice(p2 + 1);
+
       for (const face of FACES) {
-        const nx = x + face.d[0];
-        const ny = y + face.d[1];
-        const nz = z + face.d[2];
-        if (this.isSolid(nx, ny, nz)) continue;
-        const tile = face.d[1] > 0 ? def.top : face.d[1] < 0 ? def.bottom : def.side;
-        const rect = uvRect[tile];
+        const [nx, ny, nz] = face.n;
+        if (this.get(x + nx, y + ny, z + nz) !== AIR) continue;
+        const rect = this.atlas.uv[block[face.tile]];
+        if (!rect) continue;
         const base = positions.length / 3;
         for (let i = 0; i < 4; i++) {
           const c = face.c[i];
           positions.push(x + c[0], y + c[1], z + c[2]);
-          uvs.push(i === 2 || i === 3 ? rect.u1 : rect.u0, i === 1 || i === 3 ? rect.v1 : rect.v0);
-          const s = face.shade;
-          colors.push(s, s, s);
+          const o = UV_ORDER[i];
+          uvs.push(o[0] ? rect.u1 : rect.u0, o[1] ? rect.v1 : rect.v0);
+          colors.push(face.shade, face.shade, face.shade);
         }
-        indices.push(base, base + 1, base + 2, base + 2, base + 1, base + 3);
+        indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
-    }
+    });
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setIndex(indices);
-    geometry.computeBoundingSphere();
 
     if (this.mesh) {
-      const old = this.mesh.geometry;
-      this.mesh.geometry = geometry;
-      old.dispose();
-    } else {
-      this.mesh = new THREE.Mesh(geometry, this.material);
-      this.mesh.frustumCulled = false;
-      this.scene.add(this.mesh);
+      this.scene.remove(this.mesh);
+      this.mesh.geometry.dispose();
     }
+    this.mesh = new THREE.Mesh(geometry, this.material);
+    this.mesh.frustumCulled = false;
+    this.scene.add(this.mesh);
     return this.mesh;
   }
 
-  // ---------------------------------------------------------------- aiming
-
-  /**
-   * Step a ray through the block grid and return the first solid cell it enters, with the face it came
-   * through. Null when nothing is hit within `maxDist`.
-   */
   raycast(origin, dir, maxDist = TUNE.reach) {
+    const dx = dir.x;
+    const dy = dir.y;
+    const dz = dir.z;
     let x = Math.floor(origin.x);
     let y = Math.floor(origin.y);
     let z = Math.floor(origin.z);
-    const stepX = Math.sign(dir.x);
-    const stepY = Math.sign(dir.y);
-    const stepZ = Math.sign(dir.z);
-    const invX = stepX === 0 ? Infinity : Math.abs(1 / dir.x);
-    const invY = stepY === 0 ? Infinity : Math.abs(1 / dir.y);
-    const invZ = stepZ === 0 ? Infinity : Math.abs(1 / dir.z);
-    const boundary = (o, cell, step) => (step > 0 ? cell + 1 - o : o - cell);
-    let tMaxX = stepX === 0 ? Infinity : boundary(origin.x, x, stepX) * invX;
-    let tMaxY = stepY === 0 ? Infinity : boundary(origin.y, y, stepY) * invY;
-    let tMaxZ = stepZ === 0 ? Infinity : boundary(origin.z, z, stepZ) * invZ;
+
+    const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+    const stepY = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+    const stepZ = dz > 0 ? 1 : dz < 0 ? -1 : 0;
+
+    const invX = dx !== 0 ? Math.abs(1 / dx) : Infinity;
+    const invY = dy !== 0 ? Math.abs(1 / dy) : Infinity;
+    const invZ = dz !== 0 ? Math.abs(1 / dz) : Infinity;
+
+    let tMaxX = dx !== 0 ? (stepX > 0 ? x + 1 - origin.x : origin.x - x) * invX : Infinity;
+    let tMaxY = dy !== 0 ? (stepY > 0 ? y + 1 - origin.y : origin.y - y) * invY : Infinity;
+    let tMaxZ = dz !== 0 ? (stepZ > 0 ? z + 1 - origin.z : origin.z - z) * invZ : Infinity;
+
     let nx = 0;
     let ny = 0;
     let nz = 0;
-    let t = 0;
+    let dist = 0;
 
-    for (let guard = 0; guard < 512; guard++) {
-      if (this.isSolid(x, y, z)) return { x, y, z, nx, ny, nz, dist: t };
+    for (let guard = 0; guard < 256; guard++) {
+      if (this.isSolid(x, y, z)) return { x, y, z, nx, ny, nz, dist };
       if (tMaxX < tMaxY && tMaxX < tMaxZ) {
         x += stepX;
-        t = tMaxX;
+        dist = tMaxX;
         tMaxX += invX;
         nx = -stepX;
         ny = 0;
         nz = 0;
       } else if (tMaxY < tMaxZ) {
         y += stepY;
-        t = tMaxY;
+        dist = tMaxY;
         tMaxY += invY;
         nx = 0;
         ny = -stepY;
         nz = 0;
       } else {
         z += stepZ;
-        t = tMaxZ;
+        dist = tMaxZ;
         tMaxZ += invZ;
         nx = 0;
         ny = 0;
         nz = -stepZ;
       }
-      if (t > maxDist) return null;
+      if (dist > maxDist) break;
     }
     return null;
   }
