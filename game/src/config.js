@@ -8,6 +8,17 @@ export const WORLD = {
   thick: 4,        // how many layers deep each island is
 };
 
+// The Sky-Bridge: one broken span of sky-stone that climbs the void, one span restored per crystal.
+// It leaves the lower face at the south-east rim and lands on the upper face at the north-west rim,
+// cutting the empty air on the diagonal so its whole length reads from almost any angle.
+export const BRIDGE = {
+  from: [11.5, 4.4, 8.5],    // the lower islet's rim
+  to: [-11.5, 19.6, -8.5],   // the upper islet's rim, one storey up
+  width: 3,                  // blocks across the deck
+  spans: 6,
+  stub: 0.6,                 // the fraction of each span that is always there; the rest is the gap
+};
+
 export const TUNE = {
   gravity: 21,
   walk: 5.1,
@@ -27,7 +38,7 @@ export const TUNE = {
   killAbove: 46,
   crystalGoal: 6,
   crystalReach: 1.9,
-  mineCooldown: 0.22,
+  mineTime: 0.42,      // seconds of holding the button to break one block
 };
 
 // A small deterministic PRNG so the isles look the same every run.

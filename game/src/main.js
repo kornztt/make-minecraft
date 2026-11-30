@@ -81,7 +81,7 @@ const world = new World(scene).generate();
 world.rebuild();
 
 const player = new Player(camera, world);
-const hud = new Hud(TUNE.crystalGoal, TUNE.lives);
+const hud = new Hud(TUNE.crystalGoal, TUNE.lives, TUNE.flipEvery);
 const input = new Input(canvas);
 const sound = new Sound();
 
@@ -186,6 +186,230 @@ function updateBursts(dt) {
   }
 }
 
+// ------------------------------------------------------------------ mining wear
+
+// Four crack stages painted on canvas at load: holding the button wears a block through them before
+// it breaks. The overlay is a hair bigger than the block, so it hugs every face under the crosshair.
+function crackTexture(stage) {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  let seed = 5 + stage * 37;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  ctx.strokeStyle = 'rgba(6, 12, 20, 0.9)';
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 2 + stage * 2; i++) {
+    let x = 20 + rnd() * 24;
+    let y = 20 + rnd() * 24;
+    ctx.lineWidth = 1.5 + (stage > 1 ? 1 : 0);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let k = 0; k < 4 + stage; k++) {
+      x += (rnd() - 0.5) * 30;
+      y += (rnd() - 0.5) * 30;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(235, 255, 255, 0.55)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(1.5, 1.5, 61, 61);
+  const texture = new THREE.CanvasTexture(c);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  return texture;
+}
+
+const crackMats = [0, 1, 2, 3].map(
+  (stage) =>
+    new THREE.MeshBasicMaterial({
+      map: crackTexture(stage),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      side: THREE.DoubleSide,
+    }),
+);
+
+const crackBox = new THREE.Mesh(new THREE.BoxGeometry(1.012, 1.012, 1.012), crackMats[0]);
+crackBox.visible = false;
+scene.add(crackBox);
+
+// ------------------------------------------------------------------ the flip halo
+
+// A tilted ring around the whole isle pair. Its track is always faintly there; the bright arc grows
+// as the 45 seconds run down, turns hot for the warning, and flashes white on the flip.
+const RING = { inner: 16.2, mid: 16.75, outer: 18.6, segments: 96 };
+
+function ringGeometry(inner, outer, color) {
+  const seg = RING.segments;
+  const pos = [];
+  const col = [];
+  const idx = [];
+  for (let i = 0; i <= seg; i++) {
+    const a = (i / seg) * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    pos.push(ca * inner, 0, sa * inner, ca * outer, 0, sa * outer);
+    col.push(color.r, color.g, color.b, color.r, color.g, color.b);
+  }
+  for (let i = 0; i < seg; i++) {
+    const b = i * 2;
+    idx.push(b, b + 1, b + 2, b + 2, b + 1, b + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+const ringGroup = new THREE.Group();
+ringGroup.position.set(0.5, 12.3, 0);
+ringGroup.rotation.x = -0.34;
+scene.add(ringGroup);
+
+const ringBaseMat = new THREE.MeshBasicMaterial({
+  vertexColors: true,
+  transparent: true,
+  opacity: 0.36,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  fog: false,
+});
+const ringFillMat = new THREE.MeshBasicMaterial({
+  vertexColors: true,
+  transparent: true,
+  opacity: 0.9,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  fog: false,
+});
+const ringBase = new THREE.Mesh(ringGeometry(RING.inner, RING.mid, new THREE.Color('#2f86a8')), ringBaseMat);
+const ringFillGeo = ringGeometry(RING.mid, RING.outer, new THREE.Color('#63ecff'));
+const ringFill = new THREE.Mesh(ringFillGeo, ringFillMat);
+ringGroup.add(ringBase, ringFill);
+
+const RING_DIM = new THREE.Color('#0a1e2c');
+const RING_COLD = new THREE.Color('#63ecff');
+const RING_HOT = new THREE.Color('#ffb45a');
+const RING_FLASH = new THREE.Color('#ffffff');
+const ringColor = new THREE.Color();
+
+function updateRing(fillFrac, hot, flash) {
+  const attr = ringFillGeo.getAttribute('color');
+  const base = hot ? RING_HOT : RING_COLD;
+  for (let i = 0; i < RING.segments; i++) {
+    if (i / RING.segments <= fillFrac) ringColor.copy(base).lerp(RING_FLASH, flash);
+    else ringColor.copy(RING_DIM).lerp(RING_FLASH, flash * 0.35);
+    attr.setXYZ(i * 2, ringColor.r, ringColor.g, ringColor.b);
+    attr.setXYZ(i * 2 + 1, ringColor.r, ringColor.g, ringColor.b);
+  }
+  attr.needsUpdate = true;
+  ringFillMat.opacity = 0.75 + flash * 0.25;
+  ringBaseMat.opacity = 0.3 + flash * 0.5;
+}
+
+// ------------------------------------------------------------------ motes
+
+const moteBatches = [];
+
+/** Loose sky-dust that rises the way the flip throws it: a burst of light through the void. */
+function spawnMotes() {
+  const count = 110;
+  const positions = new Float32Array(count * 3);
+  const velocities = [];
+  const up = player.gravityDown ? -1 : 1;
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = 7 + Math.random() * 11;
+    const y = 5 + Math.random() * 14;
+    positions[i * 3] = Math.cos(a) * r + 0.5;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = Math.sin(a) * r;
+    velocities.push(new THREE.Vector3((Math.random() - 0.5) * 1.4, up * (2.2 + Math.random() * 4.4), (Math.random() - 0.5) * 1.4));
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const material = new THREE.PointsMaterial({
+    color: 0xc8fbff,
+    size: 0.19,
+    transparent: true,
+    opacity: 1,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  scene.add(points);
+  moteBatches.push({ points, velocities, life: 2.6, max: 2.6 });
+}
+
+function updateMotes(dt) {
+  for (let i = moteBatches.length - 1; i >= 0; i--) {
+    const batch = moteBatches[i];
+    batch.life -= dt;
+    const attr = batch.points.geometry.getAttribute('position');
+    for (let j = 0; j < batch.velocities.length; j++) {
+      const v = batch.velocities[j];
+      v.y *= 1 + dt * 0.6;
+      attr.setXYZ(j, attr.getX(j) + v.x * dt, attr.getY(j) + v.y * dt, attr.getZ(j) + v.z * dt);
+    }
+    attr.needsUpdate = true;
+    batch.points.material.opacity = Math.max(0, batch.life / batch.max);
+    if (batch.life <= 0) {
+      scene.remove(batch.points);
+      batch.points.geometry.dispose();
+      batch.points.material.dispose();
+      moteBatches.splice(i, 1);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ restore flash
+
+const flashes = [];
+
+function spanFlash(point) {
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: HALO,
+      color: 0xbdfaff,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  sprite.position.set(point.x, point.y, point.z);
+  sprite.scale.set(7, 7, 1);
+  scene.add(sprite);
+  flashes.push({ sprite, life: 1.2, max: 1.2 });
+  spawnBurst(point.x, point.y, point.z, new THREE.Color('#c8fbff'));
+  spawnBurst(point.x, point.y + 0.5, point.z, new THREE.Color('#ffffff'));
+}
+
+function updateFlashes(dt) {
+  for (let i = flashes.length - 1; i >= 0; i--) {
+    const flash = flashes[i];
+    flash.life -= dt;
+    const k = Math.max(0, flash.life / flash.max);
+    flash.sprite.scale.setScalar(7 + (1 - k) * 7);
+    flash.sprite.material.opacity = k;
+    if (flash.life <= 0) {
+      scene.remove(flash.sprite);
+      flash.sprite.material.dispose();
+      flashes.splice(i, 1);
+    }
+  }
+}
+
 // ------------------------------------------------------------------ state
 
 let state = 'title';
@@ -193,7 +417,10 @@ let lives = TUNE.lives;
 let collected = 0;
 let flipClock = TUNE.flipEvery;
 let slot = 0;
-let mineClock = 0;
+let mineKey = null;
+let mineProgress = 0;
+let ringFlash = 0;
+let winClock = 0;
 let titleSpin = 0.6;
 let elapsed = 0;
 
@@ -216,7 +443,9 @@ function startGame() {
   lives = TUNE.lives;
   collected = 0;
   flipClock = TUNE.flipEvery;
-  mineClock = 0;
+  mineKey = null;
+  mineProgress = 0;
+  ringFlash = 0;
   slot = 0;
   state = 'play';
   hud.setCrystals(0);
@@ -270,7 +499,10 @@ function loseLife(reason) {
 
 function winGame() {
   state = 'won';
-  hud.setWinText(`All six crystals gathered with ${lives} ${lives === 1 ? 'life' : 'lives'} to spare.`);
+  winClock = 0;
+  hud.setWinText(
+    `The Sky-Bridge stands whole — all six spans lit — with ${lives} ${lives === 1 ? 'life' : 'lives'} to spare.`,
+  );
   hud.show('won');
   hud.pulse();
   sound.win();
@@ -280,9 +512,11 @@ function winGame() {
 function flipGravity() {
   player.flipGravity();
   flipClock = TUNE.flipEvery;
+  ringFlash = 1;
   sound.flip();
   hud.pulse();
   hud.toast(player.gravityDown ? 'GRAVITY PULLS DOWN' : 'GRAVITY PULLS UP');
+  spawnMotes();
 }
 
 // ------------------------------------------------------------------ actions
@@ -297,14 +531,43 @@ function targetCell() {
   return { ...hit, id };
 }
 
-function mine() {
-  const hit = targetCell();
-  if (!hit || !hit.id) return;
+function breakBlock(hit) {
   world.set(hit.x, hit.y, hit.z, 0);
   world.rebuild();
   spawnBurst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, new THREE.Color(BLOCKS[hit.id] ? BLOCKS[hit.id].ui : '#ffffff'));
   sound.mine();
-  mineClock = TUNE.mineCooldown;
+}
+
+function stopMining() {
+  mineKey = null;
+  mineProgress = 0;
+  crackBox.visible = false;
+}
+
+/** Hold the button on a block: cracks build up over TUNE.mineTime, then it breaks. */
+function mineTick(dt) {
+  const hit = targetCell();
+  if (!hit || !hit.id) {
+    stopMining();
+    return;
+  }
+  const key = `${hit.x}|${hit.y}|${hit.z}`;
+  if (key !== mineKey) {
+    mineKey = key;
+    mineProgress = 0;
+  }
+  mineProgress += dt;
+  const frac = Math.min(1, mineProgress / TUNE.mineTime);
+  const stage = Math.min(crackMats.length - 1, Math.floor(frac * crackMats.length));
+  crackBox.material = crackMats[stage];
+  crackBox.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+  crackBox.visible = true;
+  if (frac >= 1) {
+    mineKey = null;
+    mineProgress = 0;
+    crackBox.visible = false;
+    breakBlock(hit);
+  }
 }
 
 function place() {
@@ -329,8 +592,17 @@ function collect(spot, index) {
   hud.pulse();
   sound.collect();
   spawnBurst(spot.x, spot.y, spot.z, new THREE.Color('#8ffff0'));
+
+  // The crystal pays for a span: the gap fills with sky-stone in a flash of light.
+  const span = world.restoreSpan(collected - 1);
+  if (span) {
+    world.rebuild();
+    spanFlash(span);
+    hud.toast(`BRIDGE SPAN ${collected} / ${TUNE.crystalGoal} RESTORED`);
+  } else if (collected < TUNE.crystalGoal) {
+    hud.toast(`SKY-CRYSTAL ${collected} / ${TUNE.crystalGoal}`);
+  }
   if (collected >= TUNE.crystalGoal) winGame();
-  else hud.toast(`SKY-CRYSTAL ${collected} / ${TUNE.crystalGoal}`);
 }
 
 // ------------------------------------------------------------------ keyboard
@@ -375,8 +647,8 @@ function updatePlay(dt) {
   const wheel = input.takeWheel();
   if (wheel !== 0) selectSlot(slot + Math.sign(wheel));
 
-  mineClock = Math.max(0, mineClock - dt);
-  if (input.mineHeld && mineClock === 0) mine();
+  if (input.mineHeld) mineTick(dt);
+  else if (mineKey !== null) stopMining();
   if (input.takePlace()) place();
 
   flipClock -= dt;
@@ -409,13 +681,27 @@ function updatePlay(dt) {
   }
 
   hud.setFlip(flipClock, player.gravityDown, warning);
+  updateRing(1 - flipClock / TUNE.flipEvery, warning, ringFlash);
 }
 
+// The title drifts across one good quadrant rather than orbiting all the way round, so both isles and
+// the bridge stay in frame the whole time.
 function updateTitle(dt) {
-  titleSpin += dt * 0.06;
-  const radius = 31;
-  camera.position.set(Math.cos(titleSpin) * radius, 12 + Math.sin(titleSpin * 0.7) * 2, Math.sin(titleSpin) * radius);
-  camera.lookAt(0, 11.5, 0);
+  titleSpin += dt * 0.04;
+  const a = -Math.PI * 0.75 + Math.sin(titleSpin * 0.6) * 0.45;
+  const radius = 27;
+  camera.position.set(Math.cos(a) * radius + 0.5, 14.5 + Math.sin(titleSpin * 0.9) * 1.2, Math.sin(a) * radius - 2);
+  camera.lookAt(0.5, 10.2, -2);
+  updateRing(1 - flipClock / TUNE.flipEvery, false, ringFlash);
+}
+
+/** The win screen turns slowly around the finished bridge so its whole length stays in frame. */
+function updateWin(dt) {
+  winClock += dt;
+  const focus = world.bridgeFocus();
+  const a = winClock * 0.16 + 0.7;
+  camera.position.set(focus.x + Math.cos(a) * 26, focus.y + 4 + Math.sin(winClock * 0.5) * 1.5, focus.z + Math.sin(a) * 26);
+  camera.lookAt(focus.x, focus.y, focus.z);
 }
 
 function spinCrystals(dt) {
@@ -434,9 +720,14 @@ function frame() {
 
   if (state === 'play') updatePlay(dt);
   else if (state === 'title') updateTitle(dt);
+  else if (state === 'won') updateWin(dt);
+
+  if (ringFlash > 0) ringFlash = Math.max(0, ringFlash - dt * 1.4);
 
   spinCrystals(dt);
   updateBursts(dt);
+  updateMotes(dt);
+  updateFlashes(dt);
   hud.tick(dt);
   if (state !== 'play' && state !== 'title') highlight.visible = false;
 

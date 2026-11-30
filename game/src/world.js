@@ -1,7 +1,7 @@
 // The voxel world: two mirrored island faces in one block grid, the merged mesh drawn from it, and the
 // ray that mining and placing aim with. Blocks are stored sparsely by integer cell.
 
-import { WORLD, TUNE, mulberry32 } from './config.js';
+import { WORLD, TUNE, BRIDGE, mulberry32 } from './config.js';
 import { BLOCKS, buildAtlas } from './blocks.js';
 
 const THREE = window.THREE;
@@ -23,12 +23,14 @@ export const FROST = 5;
 export const AMBER = 6;
 export const GLEAM = 7;
 export const BRICK = 8;
+export const SKY = 10;   // sky-stone, the bridge's own block
 
 export class World {
   constructor(scene) {
     this.scene = scene;
     this.blocks = new Map();
     this.crystals = [];
+    this.bridge = { spans: [], anchors: [] };
     this.spawn = { x: 0.5, y: WORLD.lowerTop + 1.2, z: 11.5, yaw: 0, pitch: -0.12 };
     this.atlas = buildAtlas(THREE);
     this.material = new THREE.MeshBasicMaterial({
@@ -89,11 +91,11 @@ export class World {
       Math.sin(dx * 0.55 + 1.1) * 0.9 +
       Math.sin(dz * 0.48 - 0.6) * 0.9 +
       Math.sin((dx - dz) * 0.31 + 2.4) * 0.7;
-    if (n <= 0.95) return 0;
+    if (n <= 0.55) return 0;
     for (const [px, pz] of [[5.5, 6.5], [-8.5, -3.5], [2.5, -11.5], [6, 9], [-4, -6], [11, 1], [0.5, 8.5]]) {
       if (Math.hypot(dx - px, dz - pz) < 2.2) return 0;
     }
-    return 1;
+    return n > 1.85 ? 2 : 1;
   }
 
   /** The y a player's feet rest on above the lower island at this column. */
@@ -128,9 +130,31 @@ export class World {
         this.set(x, up + 3, z, FROST);
         this.set(x, up + 4, z, 9);
 
-        // A terrace hanging one block lower: the frost face reads as rolling ground, not a flat sheet.
-        if (this.frostBump(x, z)) this.set(x, up - 1, z, rnd() < 0.12 ? GLEAM : FROST);
+        // Hanging terraces: the frost face reads as rolling ground, not a flat sheet.
+        const bump = this.frostBump(x, z);
+        if (bump > 0) this.set(x, up - 1, z, rnd() < 0.12 ? GLEAM : FROST);
+        if (bump > 1) this.set(x, up - 2, z, rnd() < 0.12 ? GLEAM : FROST);
       }
+    }
+
+    // Crystal spires rising off the lower face, so its skyline is broken and worth aiming at.
+    const spires = [[10, 6], [-12, -2], [7, 12]];
+    for (const [sx, sz] of spires) {
+      const base = this.surfaceAt(sx, sz);
+      const tall = 3 + (sx > sz ? 1 : 0) + Math.abs(sz % 2);
+      for (let k = 0; k < tall; k++) this.set(sx, base + k, sz, k >= tall - 2 ? GLEAM : FROST);
+      if (this.isSolid(sx + 1, base - 1, sz)) this.set(sx + 1, base, sz, FROST);
+      if (this.isSolid(sx, base - 1, sz + 1)) this.set(sx, base, sz + 1, FROST);
+    }
+
+    // Two ruined pillars hanging off the frost face, one broken shorter than the other.
+    const ruins = [[-9, 9], [8, -9]];
+    for (const [rx, rz] of ruins) {
+      const height = rx < 0 ? 4 : 2;
+      for (let k = 1; k <= height; k++) this.set(rx, up - k, rz, k === height ? GLEAM : BRICK);
+      this.set(rx + 1, up - 1, rz, BRICK);
+      this.set(rx, up - 1, rz + 1, BRICK);
+      this.set(rx + 1, up - 2, rz, BRICK);
     }
 
     // Landmarks worth crossing the island for: amber pillars with a gleam crown.
@@ -184,7 +208,81 @@ export class World {
     for (const [cx, cz] of upSpots) {
       this.crystals.push({ x: cx, y: up - 0.95, z: cz, taken: false, face: 'upper' });
     }
+    this.buildBridge();
     return this;
+  }
+
+  // ---------------------------------------------------------------- the sky-bridge
+
+  /**
+   * Lay the broken bridge through the void: a three-wide deck climbing from the lower rim to the upper
+   * one. Every span keeps its lower stub, so the bridge always reads as one structure with six clean
+   * gaps; the gap cells wait in `bridge.spans` for a crystal to fill.
+   */
+  buildBridge() {
+    const [ax, ay, az] = BRIDGE.from;
+    const [bx, by, bz] = BRIDGE.to;
+    this.bridge = { spans: [], anchors: [], from: BRIDGE.from, to: BRIDGE.to };
+
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const len = Math.hypot(dx, dy, dz);
+    const hLen = Math.hypot(dx, dz);
+    // Across the deck, flat in the horizontal plane, so the walkway stays walkable all the way up.
+    const px = -dz / hLen;
+    const pz = dx / hLen;
+    const half = (BRIDGE.width - 1) / 2;
+    const seen = new Set();
+
+    for (let step = 0; step <= 1.0001; step += 0.12 / len) {
+      const x = Math.round(ax + dx * step);
+      const y = Math.round(ay + dy * step);
+      const z = Math.round(az + dz * step);
+      const span = Math.min(BRIDGE.spans - 1, Math.floor(step * BRIDGE.spans));
+      const local = step * BRIDGE.spans - span;
+      // The last eighth at either rim widens into a landing, so the bridge looks founded.
+      const landing = step < 0.08 || step > 0.92;
+      for (let o = -half - (landing ? 1 : 0); o <= half + (landing ? 1 : 0); o++) {
+        const cx = Math.round(x + px * o);
+        const cz = Math.round(z + pz * o);
+        // One block of parapet on each outer edge, so the deck reads as a walkway, not a beam.
+        const rail = !landing && Math.abs(o) === half;
+        for (const cy of rail ? [y, y + 1] : [y]) {
+          const key = World.key(cx, cy, cz);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          if (local > BRIDGE.stub) (this.bridge.spans[span] ||= []).push({ x: cx, y: cy, z: cz });
+          else this.set(cx, cy, cz, SKY);
+        }
+      }
+    }
+
+    // Anchor stones: a gleam-lit bollard at either side of each landing, so the ends read as founded.
+    for (const [ex, ey, ez] of [[ax, ay, az], [bx, by, bz]]) {
+      const cy = Math.round(ey) + (ey < 12 ? 1 : -1);
+      for (const side of [-1, 1]) {
+        this.set(Math.round(ex + px * (half + 1) * side), cy, Math.round(ez + pz * (half + 1) * side), GLEAM);
+      }
+    }
+  }
+
+  /** Fill one span's gap. Returns the world point at its middle for the restore flash. */
+  restoreSpan(index) {
+    const span = this.bridge.spans[index];
+    if (!span || !span.length) return null;
+    for (const cell of span) this.set(cell.x, cell.y, cell.z, SKY);
+    const mid = span[(span.length / 2) | 0];
+    return { x: mid.x + 0.5, y: mid.y + 0.5, z: mid.z + 0.5 };
+  }
+
+  /** The point the win camera frames: the middle of the bridge. */
+  bridgeFocus() {
+    return {
+      x: (BRIDGE.from[0] + BRIDGE.to[0]) / 2,
+      y: (BRIDGE.from[1] + BRIDGE.to[1]) / 2,
+      z: (BRIDGE.from[2] + BRIDGE.to[2]) / 2,
+    };
   }
 
   // ---------------------------------------------------------------- rendering

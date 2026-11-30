@@ -5,13 +5,15 @@ import { BLOCKS, HOTBAR } from './blocks.js';
 const $ = (id) => document.getElementById(id);
 
 export class Hud {
-  constructor(crystalGoal, maxLives) {
+  constructor(crystalGoal, maxLives, flipEvery) {
     this.goal = crystalGoal;
     this.maxLives = maxLives;
+    this.flipEvery = flipEvery;
     this.el = {
       hud: $('hud'),
       crystals: $('crystal-count'),
       pips: $('crystal-pips'),
+      bridge: $('bridge-count'),
       lives: $('lives'),
       flipState: $('flip-state'),
       flipBar: $('flip-bar'),
@@ -65,6 +67,7 @@ export class Hud {
 
   setCrystals(n) {
     this.el.crystals.textContent = `${n} / ${this.goal}`;
+    this.el.bridge.textContent = `SKY-BRIDGE ${n} / ${this.goal}`;
     const pips = this.el.pips.children;
     for (let i = 0; i < pips.length; i++) pips[i].className = i < n ? 'on' : '';
   }
@@ -79,7 +82,7 @@ export class Hud {
     this.el.flipState.textContent = gravityDown ? 'DOWN' : 'UP';
     this.el.flipState.style.color = gravityDown ? '#ffd479' : '#8ef7ff';
     this.el.flipTime.textContent = warning ? `FLIP IN ${Math.ceil(secs)}` : `${secs.toFixed(0)}s`;
-    const pct = Math.max(0, Math.min(1, secs / 45)) * 100;
+    const pct = Math.max(0, Math.min(1, secs / this.flipEvery)) * 100;
     this.el.flipBar.style.width = `${pct}%`;
     this.el.flipBar.className = warning ? 'hot' : '';
     this.el.warn.className = warning ? '' : 'hidden';

@@ -129,6 +129,13 @@
     display: block;
   }
   #crystal-pips i.on { background: var(--cyan); box-shadow: 0 0 12px rgba(85, 240, 220, 0.9); border-color: #ccfff7; }
+  #bridge-count {
+    display: block;
+    margin-top: 7px;
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    color: var(--gold);
+  }
 
   .flipbox { text-align: center; min-width: 220px; }
   #flip-state { font-size: 15px; letter-spacing: 0.2em; color: var(--gold); }
@@ -256,14 +263,14 @@
   <div id="screen-title" class="screen">
     <div class="panel">
       <h1>SKYFLIP<br>ISLES</h1>
-      <p class="tag">Two islands, one sky. Every 45 seconds the sky pulls the other way.</p>
+      <p class="tag">Two islands, one sky, and a broken bridge of sky-stone hung between them.<br>Every 45 seconds the sky pulls the other way.</p>
       <button id="btn-start">Click to begin</button>
       <ul class="keys">
         <li><b>WASD</b> move &middot; <b>Mouse</b> or <b>arrows</b> look &middot; <b>Space</b> hop</li>
         <li><b>Left click</b> mine &middot; <b>Right click</b> place</li>
         <li><b>1&ndash;8</b> or <b>wheel</b> pick a block &middot; <b>Esc</b> pause</li>
       </ul>
-      <p class="goal">Gather <b>6 sky-crystals</b> &mdash; three on each face &mdash; before your lives run out.</p>
+      <p class="goal">Each <b>sky-crystal</b> &mdash; three on each face &mdash; restores one <b>bridge span</b>. Light all six.</p>
       <p class="credit">A FLOATING ISLAND SANDBOX</p>
     </div>
   </div>
@@ -291,8 +298,8 @@
 
   <div id="screen-won" class="screen hidden">
     <div class="panel">
-      <h2 class="good">ALL SIX CRYSTALS</h2>
-      <p class="tag" id="won-why">You climbed both faces of the isles.</p>
+      <h2 class="good">THE SKY-BRIDGE STANDS</h2>
+      <p class="tag" id="won-why">You climbed both faces of the isles and lit every span.</p>
       <button id="btn-again">Flip again</button>
     </div>
   </div>
@@ -303,6 +310,7 @@
         <span class="label">CRYSTALS</span>
         <span id="crystal-count">0 / 6</span>
         <div id="crystal-pips"></div>
+        <span id="bridge-count">SKY-BRIDGE 0 / 6</span>
       </div>
       <div class="flipbox">
         <span class="label">GRAVITY</span>

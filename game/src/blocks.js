@@ -187,6 +187,31 @@ const PAINTERS = {
     }
     speckle(ctx, s, 28, ['#7e5ab8', '#5a3d8a'], rnd, 1, 2);
   },
+  // The bridge's own stone: pale sea-glass blocks cut by a gold seam and a scatter of lit specks,
+  // bright enough to read as a structure at any distance in the dark sky.
+  skystone(ctx, s) {
+    const rnd = seeded(101);
+    ctx.fillStyle = '#cfe9f4';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 14; i++) {
+      ctx.fillStyle = rnd() > 0.5 ? '#bcdcec' : '#e4f5fb';
+      const w = 4 + rnd() * 8;
+      const h = 4 + rnd() * 6;
+      ctx.fillRect((rnd() * (s - w)) | 0, (rnd() * (s - h)) | 0, w | 0, h | 0);
+    }
+    ctx.strokeStyle = '#f2c86a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 5 + rnd() * 8);
+    ctx.lineTo(s * 0.4, s * 0.5);
+    ctx.lineTo(s, 10 + rnd() * 10);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 7; i++) ctx.strokeRect(2 + rnd() * (s - 8), 2 + rnd() * (s - 8), 3, 3);
+    ctx.fillStyle = 'rgba(120, 240, 255, 0.7)';
+    for (let i = 0; i < 14; i++) ctx.fillRect((rnd() * s) | 0, (rnd() * s) | 0, 2, 2);
+  },
   voidstone(ctx, s) {
     const rnd = seeded(91);
     ctx.fillStyle = '#241f3a';
@@ -221,6 +246,7 @@ export const BLOCKS = [
   { id: 7, name: 'Gleam', top: 'gleam', side: 'gleam', bottom: 'gleam', ui: '#17c9bb' },
   { id: 8, name: 'Brick', top: 'brick', side: 'brick', bottom: 'brick', ui: '#6a4a9f' },
   { id: 9, name: 'Voidstone', top: 'voidstone', side: 'voidstone', bottom: 'voidstone', ui: '#241f3a' },
+  { id: 10, name: 'Sky-stone', top: 'skystone', side: 'skystone', bottom: 'skystone', ui: '#cfe9f4' },
 ];
 
 /** The eight kinds the hotbar offers, in slot order. */
